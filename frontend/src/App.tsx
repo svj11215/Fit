@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import RepositoryWorkspaceView from "./components/workspace/RepositoryWorkspaceView";
 import {
   createRepository,
   getRepositories,
@@ -10,6 +11,10 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [error, setError] = useState("");
+  const [selectedRepository, setSelectedRepository] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -58,6 +63,16 @@ function App() {
     } finally {
       setSaving(false);
     }
+  }
+
+  if (selectedRepository) {
+    return (
+      <RepositoryWorkspaceView
+        repositoryId={selectedRepository.id}
+        repositoryName={selectedRepository.name}
+        onBack={() => setSelectedRepository(null)}
+      />
+    );
   }
 
   return (
@@ -173,7 +188,18 @@ function App() {
                 {repositories.map(repo => (
                   <article
                     key={repo.id}
-                    className="rounded-xl border border-slate-800 bg-slate-900 p-6 transition hover:border-slate-600"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setSelectedRepository({ id: repo.id, name: repo.name })
+                    }
+                    onKeyDown={e => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedRepository({ id: repo.id, name: repo.name });
+                      }
+                    }}
+                    className="cursor-pointer rounded-xl border border-slate-800 bg-slate-900 p-6 transition hover:border-slate-600"
                   >
                     <div className="flex items-start justify-between">
                       <span className="text-2xl">📁</span>
