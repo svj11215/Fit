@@ -6,6 +6,7 @@ import com.fit.entity.RepositoryFile;
 import com.fit.entity.StagingEntry;
 import com.fit.repository.RepositoryDAO;
 import com.fit.repository.RepositoryFileDAO;
+import com.fit.repository.RepositoryWorkspaceDAO;
 import com.fit.repository.StagingEntryDAO;
 
 import org.springframework.http.HttpStatus;
@@ -23,21 +24,25 @@ public class StagingService {
     private final RepositoryDAO repositoryDAO;
     private final RepositoryFileDAO fileDAO;
     private final StagingEntryDAO stagingDAO;
+    private final RepositoryWorkspaceDAO workspaceDAO;
 
     public StagingService(
             RepositoryDAO repositoryDAO,
             RepositoryFileDAO fileDAO,
-            StagingEntryDAO stagingDAO) {
-
+            StagingEntryDAO stagingDAO,
+            RepositoryWorkspaceDAO workspaceDAO
+    ) {
         this.repositoryDAO = repositoryDAO;
         this.fileDAO = fileDAO;
         this.stagingDAO = stagingDAO;
+        this.workspaceDAO = workspaceDAO;
     }
 
     @Transactional
     public StagingEntryResponse stageFile(
             UUID repositoryId,
-            String filePath) {
+            String filePath
+    ) {
 
         if (filePath == null || filePath.isBlank()) {
             throw new ResponseStatusException(
@@ -46,12 +51,22 @@ public class StagingService {
             );
         }
 
-        RepositoryEntity repository = repositoryDAO.findById(repositoryId)
+        // 1. Lock the workspace before changing staging state.
+        workspaceDAO.findByRepositoryIdForUpdate(repositoryId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Repository workspace has not been initialized"
+                ));
+
+        // 2. Verify repository existence.
+        RepositoryEntity repository = repositoryDAO
+                .findById(repositoryId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Repository not found"
                 ));
 
+        // 3. Find the requested repository file.
         RepositoryFile file = fileDAO
                 .findByRepository_IdAndFilePath(repositoryId, filePath)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -59,6 +74,7 @@ public class StagingService {
                         "File not found in this repository"
                 ));
 
+        // 4. Create or update the staging entry.
         StagingEntry entry = stagingDAO
                 .findByRepository_IdAndFilePath(repositoryId, filePath)
                 .orElseGet(StagingEntry::new);
@@ -69,10 +85,10 @@ public class StagingService {
         // Capture the current object version at staging time.
         entry.setObjectHash(file.getObjectHash());
 
-        // Refresh the timestamp when a file is staged again.
+        // Refresh timestamp when staged again.
         entry.setStagedAt(LocalDateTime.now());
 
-        StagingEntry savedEntry = stagingDAO.save(entry);
+        StagingEntry savedEntry = stagingDAO.saveAndFlush(entry);
 
         return mapToResponse(savedEntry);
     }
@@ -80,7 +96,8 @@ public class StagingService {
     @Transactional
     public void unstageFile(
             UUID repositoryId,
-            String filePath) {
+            String filePath
+    ) {
 
         if (filePath == null || filePath.isBlank()) {
             throw new ResponseStatusException(
@@ -88,6 +105,13 @@ public class StagingService {
                     "File path is required"
             );
         }
+
+        // Lock the workspace before modifying staging state.
+        workspaceDAO.findByRepositoryIdForUpdate(repositoryId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Repository workspace has not been initialized"
+                ));
 
         if (!repositoryDAO.existsById(repositoryId)) {
             throw new ResponseStatusException(
@@ -105,7 +129,8 @@ public class StagingService {
 
     @Transactional(readOnly = true)
     public List<StagingEntryResponse> getStagedFiles(
-            UUID repositoryId) {
+            UUID repositoryId
+    ) {
 
         if (!repositoryDAO.existsById(repositoryId)) {
             throw new ResponseStatusException(
@@ -122,7 +147,8 @@ public class StagingService {
     }
 
     private StagingEntryResponse mapToResponse(
-            StagingEntry entry) {
+            StagingEntry entry
+    ) {
 
         return new StagingEntryResponse(
                 entry.getId(),

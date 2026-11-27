@@ -12,8 +12,14 @@ public interface RepositoryFileDAO
 
     List<RepositoryFile> findByRepository_Id(UUID repositoryId);
 
+    List<RepositoryFile> findByRepository_IdOrderByFilePathAsc(
+            UUID repositoryId
+    );
+
     Optional<RepositoryFile> findByRepository_IdAndFilePath(
             UUID repositoryId,
             String filePath
     );
+
+    void deleteByRepository_Id(UUID repositoryId);
 }

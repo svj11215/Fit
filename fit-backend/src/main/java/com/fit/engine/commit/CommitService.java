@@ -10,6 +10,7 @@ import com.fit.entity.CommitFile;
 import com.fit.entity.CommitParent;
 import com.fit.entity.RepositoryEntity;
 import com.fit.entity.RepositoryFile;
+import com.fit.entity.RepositoryWorkspace;
 import com.fit.entity.StagingEntry;
 
 import com.fit.repository.BranchDAO;
@@ -18,6 +19,7 @@ import com.fit.repository.CommitFileDAO;
 import com.fit.repository.CommitParentDAO;
 import com.fit.repository.RepositoryDAO;
 import com.fit.repository.RepositoryFileDAO;
+import com.fit.repository.RepositoryWorkspaceDAO;
 import com.fit.repository.StagingEntryDAO;
 
 import com.fit.engine.object.ObjectStorageService;
@@ -42,6 +44,7 @@ public class CommitService {
     private final ObjectStorageService objectStorageService;
     private final BranchDAO branchDAO;
     private final CommitParentDAO commitParentDAO;
+    private final RepositoryWorkspaceDAO workspaceDAO;
 
     public CommitService(
             RepositoryDAO repositoryDAO,
@@ -51,7 +54,8 @@ public class CommitService {
             CommitFileDAO commitFileDAO,
             ObjectStorageService objectStorageService,
             BranchDAO branchDAO,
-            CommitParentDAO commitParentDAO) {
+            CommitParentDAO commitParentDAO,
+            RepositoryWorkspaceDAO workspaceDAO) {
 
         this.repositoryDAO = repositoryDAO;
         this.fileDAO = fileDAO;
@@ -61,6 +65,7 @@ public class CommitService {
         this.objectStorageService = objectStorageService;
         this.branchDAO = branchDAO;
         this.commitParentDAO = commitParentDAO;
+        this.workspaceDAO = workspaceDAO;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -107,6 +112,23 @@ public class CommitService {
                         HttpStatus.NOT_FOUND,
                         "Repository not found"
                 ));
+
+        // 3. Lock and retrieve the repository workspace.
+        RepositoryWorkspace workspace = workspaceDAO
+                .findByRepositoryIdForUpdate(repositoryId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Repository workspace has not been initialized"
+                ));
+
+        // Only the currently checked-out branch can receive commits.
+        if (!workspace.getActiveBranch().getId().equals(request.branchId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot commit to an inactive branch. "
+                            + "Checkout the branch first."
+            );
+        }
 
         // Lock and validate the selected branch.
         Branch branch = branchDAO.findByIdForUpdate(request.branchId())
