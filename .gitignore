@@ -1,0 +1,6 @@
+.DS_Store
+.idea/
+.vscode/
+fit-storage/
+fit-backend/fit-storage/
+*.log
