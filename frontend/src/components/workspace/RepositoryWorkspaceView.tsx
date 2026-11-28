@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  checkoutBranch,
+  createBranch,
   createCommit,
+  getBranches,
   getCommitDetails,
   getCommitFiles,
   getCommitHistory,
@@ -11,10 +14,12 @@ import {
   initializeDefaultBranch,
   initializeWorkspace,
   stageFile,
+  switchBranchPreservingStagedChanges,
   unstageFile,
   uploadRepositoryFile,
 } from "../../services/api";
 import type {
+  BranchResponse,
   CommitDetailResponse,
   CommitFileResponse,
   CommitResponse,
@@ -42,6 +47,17 @@ export default function RepositoryWorkspaceView({
 
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
+
+  const [branches, setBranches] = useState<BranchResponse[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState("");
+  const [newBranchName, setNewBranchName] = useState("");
+  const [creatingBranch, setCreatingBranch] = useState(false);
+  const [branchCreateSuccess, setBranchCreateSuccess] = useState("");
+  const [branchCreateError, setBranchCreateError] = useState("");
+  const [switchingBranchId, setSwitchingBranchId] = useState<string | null>(null);
+  const [branchSwitchMessage, setBranchSwitchMessage] = useState("");
+  const [branchSwitchError, setBranchSwitchError] = useState("");
 
   const [files, setFiles] = useState<RepositoryFile[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -86,6 +102,7 @@ export default function RepositoryWorkspaceView({
 
   const isMountedRef = useRef(true);
   const refreshGenerationRef = useRef(0);
+  const branchesGenerationRef = useRef(0);
   const filesGenerationRef = useRef(0);
   const statusesGenerationRef = useRef(0);
   const stagedGenerationRef = useRef(0);
@@ -183,11 +200,22 @@ export default function RepositoryWorkspaceView({
     let cancelled = false;
     repoSessionRef.current += 1;
     refreshGenerationRef.current += 1;
+    branchesGenerationRef.current += 1;
     filesGenerationRef.current += 1;
     statusesGenerationRef.current += 1;
     stagedGenerationRef.current += 1;
     setRefreshing(false);
     setRefreshError("");
+    setBranches([]);
+    setBranchesLoading(false);
+    setBranchesError("");
+    setNewBranchName("");
+    setCreatingBranch(false);
+    setBranchCreateSuccess("");
+    setBranchCreateError("");
+    setSwitchingBranchId(null);
+    setBranchSwitchMessage("");
+    setBranchSwitchError("");
     setFiles([]);
     setFilesLoading(false);
     setFilesError("");
@@ -232,6 +260,7 @@ export default function RepositoryWorkspaceView({
 
         setWorkspace(loadedWorkspace);
         setInitializing(false);
+        fetchBranches(repositoryId);
         fetchFiles(repositoryId);
         fetchStatuses(repositoryId);
         fetchStaged(repositoryId);
@@ -257,6 +286,7 @@ export default function RepositoryWorkspaceView({
       cancelled = true;
       repoSessionRef.current += 1;
       refreshGenerationRef.current += 1;
+      branchesGenerationRef.current += 1;
       filesGenerationRef.current += 1;
       statusesGenerationRef.current += 1;
       stagedGenerationRef.current += 1;
@@ -296,6 +326,188 @@ export default function RepositoryWorkspaceView({
     } finally {
       if (isMountedRef.current && refreshGenerationRef.current === generation) {
         setRefreshing(false);
+      }
+    }
+  }
+
+  async function fetchBranches(targetRepositoryId: string) {
+    const generation = ++branchesGenerationRef.current;
+    setBranchesLoading(true);
+    setBranchesError("");
+
+    try {
+      const loadedBranches = await getBranches(targetRepositoryId);
+      if (
+        !isMountedRef.current ||
+        branchesGenerationRef.current !== generation
+      ) {
+        return;
+      }
+      setBranches(loadedBranches);
+    } catch (err) {
+      if (
+        !isMountedRef.current ||
+        branchesGenerationRef.current !== generation
+      ) {
+        return;
+      }
+      const message =
+        err instanceof Error ? err.message : "Failed to load branches.";
+      setBranchesError(message);
+    } finally {
+      if (
+        isMountedRef.current &&
+        branchesGenerationRef.current === generation
+      ) {
+        setBranchesLoading(false);
+      }
+    }
+  }
+
+  async function handleRefreshBranches() {
+    if (initializing || !workspace || branchesLoading) {
+      return;
+    }
+    await fetchBranches(repositoryId);
+  }
+
+  async function handleCheckout(branchId: string, branchName: string) {
+    if (initializing || !workspace || switchingBranchId) {
+      return;
+    }
+
+    if (
+      !window.confirm(
+        `Checkout branch "${branchName}"? This will replace your working files with the files from that branch.`
+      )
+    ) {
+      return;
+    }
+
+    const session = repoSessionRef.current;
+    setSwitchingBranchId(branchId);
+    setBranchSwitchMessage("");
+    setBranchSwitchError("");
+
+    try {
+      const result = await checkoutBranch(repositoryId, branchId);
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
+
+      setBranchSwitchMessage(
+        result.message ||
+          `Checked out branch "${result.activeBranchName}" successfully. ${result.restoredFileCount} file(s) restored.`
+      );
+
+      await Promise.all([
+        handleRefresh(),
+        fetchBranches(repositoryId),
+        fetchFiles(repositoryId),
+        fetchStatuses(repositoryId),
+        fetchStaged(repositoryId),
+        fetchCommitHistory(repositoryId),
+      ]);
+    } catch (err) {
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
+      const message =
+        err instanceof Error ? err.message : "Failed to checkout branch.";
+      setBranchSwitchError(message);
+    } finally {
+      if (isMountedRef.current && repoSessionRef.current === session) {
+        setSwitchingBranchId(null);
+      }
+    }
+  }
+
+  async function handleSwitchPreservingStaged(
+    branchId: string,
+    branchName: string
+  ) {
+    if (initializing || !workspace || switchingBranchId) {
+      return;
+    }
+
+    if (
+      !window.confirm(
+        `Switch to branch "${branchName}" preserving staged changes? Your currently staged files will be carried over.`
+      )
+    ) {
+      return;
+    }
+
+    const session = repoSessionRef.current;
+    setSwitchingBranchId(branchId);
+    setBranchSwitchMessage("");
+    setBranchSwitchError("");
+
+    try {
+      const updatedWorkspace = await switchBranchPreservingStagedChanges(
+        repositoryId,
+        branchId
+      );
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
+
+      setWorkspace(updatedWorkspace);
+      setBranchSwitchMessage(
+        `Switched to branch "${updatedWorkspace.activeBranchName}" preserving staged changes.`
+      );
+
+      await Promise.all([
+        fetchBranches(repositoryId),
+        fetchFiles(repositoryId),
+        fetchStatuses(repositoryId),
+        fetchStaged(repositoryId),
+        fetchCommitHistory(repositoryId),
+      ]);
+    } catch (err) {
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to switch branch preserving staged changes.";
+      setBranchSwitchError(message);
+    } finally {
+      if (isMountedRef.current && repoSessionRef.current === session) {
+        setSwitchingBranchId(null);
+      }
+    }
+  }
+
+  async function handleCreateBranch(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmedName = newBranchName.trim();
+    if (creatingBranch || initializing || !workspace || !trimmedName) {
+      return;
+    }
+
+    const session = repoSessionRef.current;
+    setCreatingBranch(true);
+    setBranchCreateSuccess("");
+    setBranchCreateError("");
+    setSwitchingBranchId(null);
+    setBranchSwitchMessage("");
+    setBranchSwitchError("");
+
+    try {
+      const created = await createBranch(repositoryId, {
+        name: trimmedName,
+      });
+      if (!isMountedRef.current || repoSessionRef.current !== session) {
+        return;
+      }
+
+      setBranchCreateSuccess(`Branch "${created.name}" created successfully.`);
+      setNewBranchName("");
+      await fetchBranches(repositoryId);
+    } catch (err) {
+      if (!isMountedRef.current || repoSessionRef.current !== session) {
+        return;
+      }
+      const message =
+        err instanceof Error ? err.message : "Failed to create branch.";
+      setBranchCreateError(message);
+    } finally {
+      if (isMountedRef.current && repoSessionRef.current === session) {
+        setCreatingBranch(false);
       }
     }
   }
@@ -659,6 +871,162 @@ export default function RepositoryWorkspaceView({
                   Refresh failed: {refreshError}
                 </div>
               )}
+
+              <div className="mt-4 space-y-4 border-t border-slate-800 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-slate-200">
+                    Repository Branches
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleRefreshBranches}
+                    disabled={branchesLoading}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {branchesLoading ? "Refreshing..." : "Refresh Branches"}
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleCreateBranch}
+                  className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-800 bg-slate-950 p-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <label
+                      htmlFor="new-branch-name-input"
+                      className="mb-1 block text-xs text-slate-400"
+                    >
+                      New branch name
+                    </label>
+                    <input
+                      id="new-branch-name-input"
+                      type="text"
+                      maxLength={255}
+                      value={newBranchName}
+                      onChange={e => setNewBranchName(e.target.value)}
+                      placeholder="e.g. feature/login"
+                      disabled={creatingBranch}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 disabled:opacity-50"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={creatingBranch || !newBranchName.trim()}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {creatingBranch ? "Creating..." : "Create Branch"}
+                  </button>
+                </form>
+
+                {branchCreateSuccess && (
+                  <div className="rounded-lg border border-green-500/30 bg-green-500/10 px-3 py-2 text-xs text-green-300">
+                    {branchCreateSuccess}
+                  </div>
+                )}
+
+                {branchCreateError && (
+                  <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                    {branchCreateError}
+                  </div>
+                )}
+
+                {branchSwitchMessage && (
+                  <div className="rounded-lg border border-green-500/30 bg-green-500/10 px-3 py-2 text-xs text-green-300">
+                    {branchSwitchMessage}
+                  </div>
+                )}
+
+                {branchSwitchError && (
+                  <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                    {branchSwitchError}
+                  </div>
+                )}
+
+                {branchesError && (
+                  <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                    {branchesError}
+                  </div>
+                )}
+
+                {branchesLoading && (
+                  <p className="text-sm text-slate-400">Loading branches...</p>
+                )}
+
+                {!branchesLoading && !branchesError && branches.length === 0 && (
+                  <p className="text-sm text-slate-400">No branches found.</p>
+                )}
+
+                {branches.length > 0 && (
+                  <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950">
+                    {branches.map(branch => {
+                      const isActive = branch.id === workspace.activeBranchId;
+                      return (
+                        <li
+                          key={branch.id}
+                          className={`space-y-1 p-3 text-sm ${
+                            isActive ? "bg-blue-950/30" : ""
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono font-medium text-slate-100">
+                              {branch.name}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {isActive && (
+                                <span className="rounded-full bg-blue-600/20 px-2.5 py-0.5 text-xs font-semibold text-blue-300">
+                                  Active
+                                </span>
+                              )}
+                              {branch.defaultBranch && (
+                                <span className="rounded-full bg-slate-700/50 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+                                  Default
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="break-all font-mono text-xs text-slate-500">
+                            Branch ID: {branch.id}
+                          </p>
+                          <p className="break-all font-mono text-xs text-slate-500">
+                            HEAD Commit: {branch.headCommitId ?? "No commits yet"}
+                          </p>
+                          {!isActive && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCheckout(branch.id, branch.name)
+                                }
+                                disabled={!!switchingBranchId}
+                                className="rounded-md bg-blue-600/20 px-2.5 py-1 text-xs font-medium text-blue-300 transition hover:bg-blue-600/40 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {switchingBranchId === branch.id
+                                  ? "Checking out..."
+                                  : "Checkout"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSwitchPreservingStaged(
+                                    branch.id,
+                                    branch.name
+                                  )
+                                }
+                                disabled={!!switchingBranchId}
+                                className="rounded-md bg-amber-600/20 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-600/40 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {switchingBranchId === branch.id
+                                  ? "Switching..."
+                                  : "Switch Preserving Staged"}
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             </div>
           ) : null}
         </section>
