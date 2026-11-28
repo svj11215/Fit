@@ -18,7 +18,10 @@ import type {
 
 export type { CreateRepositoryRequest, Repository };
 
-const API_BASE_URL = "http://localhost:8082/api";
+const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+const API_BASE_URL = configuredBaseUrl
+  ? configuredBaseUrl.replace(/\/+$/, "")
+  : "http://localhost:8082/api";
 
 async function extractErrorMessage(response: Response): Promise<string> {
   let detail = response.statusText || "Request failed";

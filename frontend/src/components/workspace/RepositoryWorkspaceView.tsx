@@ -56,6 +56,9 @@ export default function RepositoryWorkspaceView({
   const [branchCreateSuccess, setBranchCreateSuccess] = useState("");
   const [branchCreateError, setBranchCreateError] = useState("");
   const [switchingBranchId, setSwitchingBranchId] = useState<string | null>(null);
+  const [switchingBranchMode, setSwitchingBranchMode] = useState<
+    "checkout" | "switch" | null
+  >(null);
   const [branchSwitchMessage, setBranchSwitchMessage] = useState("");
   const [branchSwitchError, setBranchSwitchError] = useState("");
 
@@ -109,6 +112,7 @@ export default function RepositoryWorkspaceView({
   const commitsGenerationRef = useRef(0);
   const commitDetailGenerationRef = useRef(0);
   const repoSessionRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -214,11 +218,20 @@ export default function RepositoryWorkspaceView({
     setBranchCreateSuccess("");
     setBranchCreateError("");
     setSwitchingBranchId(null);
+    setSwitchingBranchMode(null);
     setBranchSwitchMessage("");
     setBranchSwitchError("");
     setFiles([]);
     setFilesLoading(false);
     setFilesError("");
+    setSelectedFile(null);
+    setUploadPath("");
+    setUploading(false);
+    setUploadError("");
+    setUploadSuccess("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     setStatuses([]);
     setStatusesLoading(false);
     setStatusesError("");
@@ -386,6 +399,7 @@ export default function RepositoryWorkspaceView({
 
     const session = repoSessionRef.current;
     setSwitchingBranchId(branchId);
+    setSwitchingBranchMode("checkout");
     setBranchSwitchMessage("");
     setBranchSwitchError("");
 
@@ -393,13 +407,38 @@ export default function RepositoryWorkspaceView({
       const result = await checkoutBranch(repositoryId, branchId);
       if (!isMountedRef.current || repoSessionRef.current !== session) return;
 
+      let refreshedWorkspace: WorkspaceResponse;
+      try {
+        refreshedWorkspace = await getWorkspace(repositoryId);
+      } catch (refreshErr) {
+        if (!isMountedRef.current || repoSessionRef.current !== session) return;
+        const refreshMessage =
+          refreshErr instanceof Error
+            ? refreshErr.message
+            : "Failed to refresh active workspace.";
+        setBranchSwitchError(
+          `Checkout to "${result.activeBranchName}" may have succeeded, but refreshing the active workspace failed: ${refreshMessage}`
+        );
+
+        await Promise.all([
+          fetchBranches(repositoryId),
+          fetchFiles(repositoryId),
+          fetchStatuses(repositoryId),
+          fetchStaged(repositoryId),
+          fetchCommitHistory(repositoryId),
+        ]);
+        return;
+      }
+
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
+
+      setWorkspace(refreshedWorkspace);
       setBranchSwitchMessage(
         result.message ||
           `Checked out branch "${result.activeBranchName}" successfully. ${result.restoredFileCount} file(s) restored.`
       );
 
       await Promise.all([
-        handleRefresh(),
         fetchBranches(repositoryId),
         fetchFiles(repositoryId),
         fetchStatuses(repositoryId),
@@ -414,6 +453,7 @@ export default function RepositoryWorkspaceView({
     } finally {
       if (isMountedRef.current && repoSessionRef.current === session) {
         setSwitchingBranchId(null);
+        setSwitchingBranchMode(null);
       }
     }
   }
@@ -436,6 +476,7 @@ export default function RepositoryWorkspaceView({
 
     const session = repoSessionRef.current;
     setSwitchingBranchId(branchId);
+    setSwitchingBranchMode("switch");
     setBranchSwitchMessage("");
     setBranchSwitchError("");
 
@@ -468,6 +509,7 @@ export default function RepositoryWorkspaceView({
     } finally {
       if (isMountedRef.current && repoSessionRef.current === session) {
         setSwitchingBranchId(null);
+        setSwitchingBranchMode(null);
       }
     }
   }
@@ -475,7 +517,13 @@ export default function RepositoryWorkspaceView({
   async function handleCreateBranch(e: React.FormEvent) {
     e.preventDefault();
     const trimmedName = newBranchName.trim();
-    if (creatingBranch || initializing || !workspace || !trimmedName) {
+    if (
+      creatingBranch ||
+      switchingBranchId !== null ||
+      initializing ||
+      !workspace ||
+      !trimmedName
+    ) {
       return;
     }
 
@@ -483,9 +531,6 @@ export default function RepositoryWorkspaceView({
     setCreatingBranch(true);
     setBranchCreateSuccess("");
     setBranchCreateError("");
-    setSwitchingBranchId(null);
-    setBranchSwitchMessage("");
-    setBranchSwitchError("");
 
     try {
       const created = await createBranch(repositoryId, {
@@ -630,6 +675,7 @@ export default function RepositoryWorkspaceView({
         fetchFiles(repositoryId),
         fetchStatuses(repositoryId),
         fetchCommitHistory(repositoryId),
+        fetchBranches(repositoryId),
         handleRefresh(),
       ]);
     } catch (err) {
@@ -755,31 +801,34 @@ export default function RepositoryWorkspaceView({
       return;
     }
 
+    const session = repoSessionRef.current;
     setUploading(true);
     setUploadError("");
     setUploadSuccess("");
 
     try {
       await uploadRepositoryFile(repositoryId, uploadPath.trim(), selectedFile);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
 
       setUploadSuccess(`Uploaded "${uploadPath.trim()}" successfully.`);
       setSelectedFile(null);
       setUploadPath("");
 
       // Reset the file input so the same file can be re-selected
-      const fileInput = document.getElementById("file-upload-input") as HTMLInputElement | null;
-      if (fileInput) fileInput.value = "";
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
 
       await fetchFiles(repositoryId);
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
       await fetchStatuses(repositoryId);
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || repoSessionRef.current !== session) return;
       const message =
         err instanceof Error ? err.message : "File upload failed.";
       setUploadError(message);
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && repoSessionRef.current === session) {
         setUploading(false);
       }
     }
@@ -911,7 +960,11 @@ export default function RepositoryWorkspaceView({
                   </div>
                   <button
                     type="submit"
-                    disabled={creatingBranch || !newBranchName.trim()}
+                    disabled={
+                      creatingBranch ||
+                      switchingBranchId !== null ||
+                      !newBranchName.trim()
+                    }
                     className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {creatingBranch ? "Creating..." : "Create Branch"}
@@ -1000,7 +1053,8 @@ export default function RepositoryWorkspaceView({
                                 disabled={!!switchingBranchId}
                                 className="rounded-md bg-blue-600/20 px-2.5 py-1 text-xs font-medium text-blue-300 transition hover:bg-blue-600/40 disabled:cursor-not-allowed disabled:opacity-50"
                               >
-                                {switchingBranchId === branch.id
+                                {switchingBranchId === branch.id &&
+                                switchingBranchMode === "checkout"
                                   ? "Checking out..."
                                   : "Checkout"}
                               </button>
@@ -1015,7 +1069,8 @@ export default function RepositoryWorkspaceView({
                                 disabled={!!switchingBranchId}
                                 className="rounded-md bg-amber-600/20 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-600/40 disabled:cursor-not-allowed disabled:opacity-50"
                               >
-                                {switchingBranchId === branch.id
+                                {switchingBranchId === branch.id &&
+                                switchingBranchMode === "switch"
                                   ? "Switching..."
                                   : "Switch Preserving Staged"}
                               </button>
@@ -1068,6 +1123,7 @@ export default function RepositoryWorkspaceView({
 
                   <input
                     id="file-upload-input"
+                    ref={fileInputRef}
                     type="file"
                     onChange={handleFileSelected}
                     disabled={uploading}

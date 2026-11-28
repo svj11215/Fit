@@ -15,19 +15,32 @@ function App() {
     id: string;
     name: string;
   } | null>(null);
+  const [activeNav, setActiveNav] = useState<"dashboard" | "repositories">(
+    "dashboard"
+  );
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState<"PRIVATE" | "PUBLIC">("PRIVATE");
   const [saving, setSaving] = useState(false);
+  const [createError, setCreateError] = useState("");
+
+  function openCreateModal() {
+    setCreateError("");
+    setShowModal(true);
+  }
 
   async function loadRepositories() {
     try {
       setError("");
       const data = await getRepositories();
       setRepositories(data);
-    } catch {
-      setError("Unable to load repositories. Check your backend.");
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to load repositories. Check your backend.";
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -40,11 +53,11 @@ function App() {
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!name.trim()) return;
+    if (saving || !name.trim()) return;
 
     try {
       setSaving(true);
-      setError("");
+      setCreateError("");
 
       await createRepository({
         name: name.trim(),
@@ -55,11 +68,16 @@ function App() {
       setName("");
       setDescription("");
       setVisibility("PRIVATE");
+      setCreateError("");
       setShowModal(false);
 
       await loadRepositories();
-    } catch {
-      setError("Repository creation failed. Please try again.");
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Repository creation failed. Please try again.";
+      setCreateError(message);
     } finally {
       setSaving(false);
     }
@@ -88,13 +106,37 @@ function App() {
             Version Control Management
           </p>
 
-          <nav className="mt-12 space-y-2">
-            <div className="rounded-lg bg-blue-600/15 px-4 py-3 text-blue-400">
+          <nav className="mt-12 space-y-2" aria-label="Main navigation">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveNav("dashboard");
+                setSelectedRepository(null);
+                setShowModal(false);
+              }}
+              className={`w-full rounded-lg px-4 py-3 text-left transition ${
+                activeNav === "dashboard"
+                  ? "bg-blue-600/15 font-medium text-blue-400"
+                  : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+              }`}
+            >
               ▦ &nbsp; Dashboard
-            </div>
-            <div className="px-4 py-3 text-slate-400">
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveNav("repositories");
+                setSelectedRepository(null);
+                setShowModal(false);
+              }}
+              className={`w-full rounded-lg px-4 py-3 text-left transition ${
+                activeNav === "repositories"
+                  ? "bg-blue-600/15 font-medium text-blue-400"
+                  : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+              }`}
+            >
               ◫ &nbsp; Repositories
-            </div>
+            </button>
           </nav>
 
           <div className="mt-12 border-t border-slate-800 pt-6 text-xs text-slate-500">
@@ -117,7 +159,7 @@ function App() {
             </div>
 
             <button
-              onClick={() => setShowModal(true)}
+              onClick={openCreateModal}
               className="rounded-lg bg-blue-600 px-5 py-3 font-medium text-white transition hover:bg-blue-500"
             >
               + New Repository
@@ -177,7 +219,7 @@ function App() {
                   Create your first repository to get started.
                 </p>
                 <button
-                  onClick={() => setShowModal(true)}
+                  onClick={openCreateModal}
                   className="mt-5 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium"
                 >
                   Create Repository
@@ -245,6 +287,12 @@ function App() {
             <p className="mt-2 text-sm text-slate-400">
               Create a new project repository in FIT.
             </p>
+
+            {createError && (
+              <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+                {createError}
+              </div>
+            )}
 
             <form onSubmit={handleCreate} className="mt-6 space-y-5">
               <div>
