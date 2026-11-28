@@ -8,7 +8,11 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/repositories")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(origins = {
+    "http://localhost:5173",
+    "https://fit-iota-mocha.vercel.app",
+    "https://fit-bommbmpqw-extrasvj123-1227s-projects.vercel.app"
+})
 public class RepositoryController {
 
     private final RepositoryService repositoryService;

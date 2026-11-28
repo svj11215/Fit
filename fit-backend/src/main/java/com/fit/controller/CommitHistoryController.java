@@ -12,7 +12,11 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/repositories/{repositoryId}/commits")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(origins = {
+    "http://localhost:5173",
+    "https://fit-iota-mocha.vercel.app",
+    "https://fit-bommbmpqw-extrasvj123-1227s-projects.vercel.app"
+})
 public class CommitHistoryController {
 
     private final CommitService commitService;
